@@ -12,7 +12,7 @@ NeuroMediate provides a clean Python API for running mediation analysis at three
 | **Voxelwise** | 4-D NIfTI | Exploratory: mass-univariate mediation across the whole brain |
 | **Along-tract** | Tract profiles | Spatially resolved: mediation at each node along a white-matter pathway |
 
-All levels use **bootstrap inference** with bias-corrected and accelerated (BCa) confidence intervals for the indirect effect.
+ROI-level and along-tract analysis use **bootstrap inference** with bias-corrected and accelerated (BCa) confidence intervals for the indirect effect. Voxelwise analysis uses percentile bootstrap CIs instead — BCa's jackknife step costs one extra model fit per subject *per voxel*, which is prohibitive at whole-brain scale (hundreds of thousands of voxels).
 
 ---
 
@@ -151,7 +151,7 @@ all_results = multi_tract_mediation(
 | **c'** | Direct effect of X on Y, controlling for M |
 | **a × b** | **Indirect (mediation) effect** |
 
-The indirect effect is tested via nonparametric bootstrap with BCa confidence intervals (Efron, 1987).  Significant when CI excludes zero.
+The indirect effect is tested via nonparametric bootstrap with BCa confidence intervals (Efron, 1987) at the ROI and along-tract levels; voxelwise analysis uses percentile bootstrap CIs (see Features, above). Significant when CI excludes zero.
 
 ---
 
@@ -241,7 +241,7 @@ tract_results_to_dataframe(result) → pd.DataFrame
 
 **Sensitivity analysis** (`sensitivity_analysis` / `roi_sensitivity`) quantifies how robust the indirect effect is to unmeasured confounding of the M–Y relationship.  The `rho_at_zero` value tells you what residual correlation between the M and Y error terms would be needed to eliminate the mediation effect.  Larger |ρ| at zero = more robust.
 
-**Multiple comparisons** apply to voxelwise and multi-ROI analyses.  `VoxelwiseResult.apply_fdr()` and `roi_mediation(fdr_correct=True)` handle this via Benjamini–Hochberg.  Cluster-extent thresholding is also available for voxelwise maps.
+**Multiple comparisons** apply to voxelwise, multi-ROI, and along-tract analyses. `VoxelwiseResult.apply_fdr()`, `roi_mediation(fdr_correct=True)`, and `tract_mediation`'s `fdr_significant` all handle this via Benjamini–Hochberg, applied consistently to each result's bootstrap p-value (`MediationResult.boot_pval`) rather than the Sobel p-value — the Sobel test is reported on every result for reference/comparison to other software, but bootstrap CI is the primary inference method this package uses, so FDR correction is based on it too. Cluster-extent thresholding is also available for voxelwise maps.
 
 ---
 

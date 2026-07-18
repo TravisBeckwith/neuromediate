@@ -176,10 +176,33 @@ def _voxel_mediation(
 #  Serial / parallel runners                                                  #
 # =========================================================================== #
 
-def _run_serial(X, Y, vdata, cov, n_boot, alpha, rng, nv, verbose):
+def _child_rng(seed: Optional[int], i: int) -> np.random.RandomState:
+    """Derive an independent RandomState for voxel ``i`` from a base seed.
+
+    Used by both the serial and parallel code paths so that a given seed
+    produces the *same* result regardless of ``n_jobs`` — previously serial
+    mode shared one continuously-advancing RNG across all voxels while
+    parallel mode derived a per-voxel seed via ``seed + i``, so the same
+    seed gave different bootstrap draws (and therefore different CIs/
+    p-values) depending on how many workers you asked for.
+
+    ``seed + i`` also had a sharper bug: because ``0`` is falsy in Python,
+    ``seed + i if seed else None`` silently ignored ``seed=0`` — a common,
+    meaningful seed choice — and fell back to unseeded (non-reproducible)
+    RNGs for every voxel. ``SeedSequence`` doesn't have that failure mode:
+    seed=0 and seed=None are handled explicitly and distinctly.
+    """
+    if seed is None:
+        return np.random.RandomState(None)
+    child = np.random.SeedSequence([seed, i]).generate_state(1)[0]
+    return np.random.RandomState(int(child))
+
+
+def _run_serial(X, Y, vdata, cov, n_boot, alpha, seed, nv, verbose):
     results = []
     step = max(1, nv // 20)
     for i in range(nv):
+        rng = _child_rng(seed, i)
         results.append(_voxel_mediation(X, Y, vdata[i], cov, n_boot, alpha, rng))
         if verbose and (i + 1) % step == 0:
             print(f"  {100 * (i + 1) / nv:.0f}%  ({i + 1}/{nv})")
@@ -191,13 +214,11 @@ def _run_parallel(X, Y, vdata, cov, n_boot, alpha, seed, n_jobs, nv, verbose):
         from joblib import Parallel, delayed
     except ImportError:
         warnings.warn("joblib unavailable — falling back to serial.")
-        return _run_serial(X, Y, vdata, cov, n_boot, alpha,
-                           np.random.RandomState(seed), nv, verbose)
+        return _run_serial(X, Y, vdata, cov, n_boot, alpha, seed, nv, verbose)
 
     def _w(i):
         return _voxel_mediation(
-            X, Y, vdata[i], cov, n_boot, alpha,
-            np.random.RandomState(seed + i if seed else None),
+            X, Y, vdata[i], cov, n_boot, alpha, _child_rng(seed, i),
         )
 
     if verbose:
@@ -274,18 +295,15 @@ def voxelwise_mediation(
 
     vidx = np.argwhere(mdata)          # (nv, 3)
     nv = len(vidx)
-    vdata = data[mdata].T.T           # (nv, ns) — T.T keeps C-order copy
-    # Actually reshape properly:
-    vdata = data[mdata]               # (nv, ns) when mask applied to first 3 dims
+    vdata = data[mdata]                # (nv, ns) — mask applied to first 3 dims
 
     if verbose:
         print(f"  {nv} voxels × {ns} subjects × {n_boot} bootstraps")
 
     alpha = 1.0 - ci_level
-    rng = np.random.RandomState(seed)
 
     if n_jobs == 1:
-        res = _run_serial(X, Y, vdata, covariates, n_boot, alpha, rng, nv, verbose)
+        res = _run_serial(X, Y, vdata, covariates, n_boot, alpha, seed, nv, verbose)
     else:
         res = _run_parallel(X, Y, vdata, covariates, n_boot, alpha, seed,
                             n_jobs, nv, verbose)
