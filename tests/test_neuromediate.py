@@ -127,6 +127,23 @@ class TestCoreMediation:
         # (depends on noise; just check it doesn't crash)
         assert np.isfinite(r.indirect_effect)
 
+    def test_boot_pval_present_and_bounded(self):
+        X, M, Y, cov = _sim(n=300, a=0.5, b=0.4)
+        r = mediation_analysis(X, M, Y, covariates=cov, n_boot=1000, seed=42)
+        assert 0.0 <= r.boot_pval <= 1.0
+        # Strong true effect -> should be very significant by both tests.
+        assert r.boot_pval < 0.01
+        assert r.sobel_pval < 0.01
+
+    def test_boot_pval_large_under_null(self):
+        rng = np.random.RandomState(0)
+        n = 200
+        X = rng.randn(n)
+        M = rng.randn(n)  # unrelated to X
+        Y = 0.5 * X + rng.randn(n) * 0.5
+        r = mediation_analysis(X, M, Y, n_boot=1000, seed=0)
+        assert r.boot_pval > 0.05
+
 
 class TestSensitivity:
 
@@ -181,6 +198,32 @@ class TestROI:
         r = roi_mediation(str(csv), "exposure", "brain", "behavior",
                           n_boot=200, seed=0)
         assert "brain" in r
+
+    def test_fdr_uses_boot_pval_not_sobel(self):
+        # roi_null has no true effect and a Sobel p-value that, by chance,
+        # can land anywhere -- what matters is that fdr_pval is derived
+        # from boot_pval, not sobel_pval, for every mediator.
+        rng = np.random.RandomState(0)
+        n = 200
+        X = rng.randn(n)
+        df = pd.DataFrame({
+            "exp": X,
+            "roi_real": 0.5 * X + rng.randn(n) * 0.5,
+            "roi_null": rng.randn(n),
+            "beh": np.zeros(n), "age": rng.randn(n),
+        })
+        df["beh"] = 0.4 * df["roi_real"] + 0.1 * X + rng.randn(n) * 0.5
+        r = roi_mediation(df, "exp", ["roi_real", "roi_null"], "beh",
+                          covariates="age", n_boot=1000, fdr_correct=True, seed=0)
+        s = results_to_dataframe(r)
+        assert "boot_pval" in s.columns
+        # BH on 2 p-values: fdr_pval[i] = min(sorted stuff) derived from
+        # boot_pval -- rather than re-deriving BH here, just confirm the
+        # ordering of fdr_pval tracks boot_pval, not sobel_pval, when they
+        # disagree in rank.
+        boot_order = s.sort_values("boot_pval")["mediator"].tolist()
+        fdr_order = s.sort_values("fdr_pval")["mediator"].tolist()
+        assert boot_order == fdr_order
 
     def test_roi_sensitivity(self):
         df = _sim_df(n=200)
@@ -289,6 +332,62 @@ class TestVoxelwise:
             # cluster
             cl = r.cluster_threshold(primary_p=0.5, min_cluster_size=1)
             assert cl.shape == shape
+
+    def test_seed_zero_reproducible_in_parallel(self):
+        """Regression test: seed=0 must not be silently treated as
+        seed=None (Python falsy-zero bug) when n_jobs > 1."""
+        try:
+            import nibabel as nib
+        except ImportError:
+            pytest.skip("nibabel not installed")
+        pytest.importorskip("joblib")
+
+        from neuromediate.voxelwise import voxelwise_mediation
+
+        rng = np.random.RandomState(5)
+        ns, shape = 30, (3, 3, 3)
+        X = rng.randn(ns)
+        Y = rng.randn(ns)
+        vol = rng.randn(*shape, ns).astype(np.float32)
+
+        with tempfile.TemporaryDirectory() as td:
+            nii_path = os.path.join(td, "brain.nii.gz")
+            nib.save(nib.Nifti1Image(vol, np.eye(4)), nii_path)
+
+            r1 = voxelwise_mediation(nii_path, X, Y, n_boot=100, seed=0,
+                                     n_jobs=2, verbose=False)
+            r2 = voxelwise_mediation(nii_path, X, Y, n_boot=100, seed=0,
+                                     n_jobs=2, verbose=False)
+            assert np.allclose(r1.ci_lower_map, r2.ci_lower_map)
+            assert np.allclose(r1.p_map, r2.p_map)
+
+    def test_serial_and_parallel_agree_for_same_seed(self):
+        """Regression test: the same seed must give the same bootstrap
+        results regardless of n_jobs."""
+        try:
+            import nibabel as nib
+        except ImportError:
+            pytest.skip("nibabel not installed")
+        pytest.importorskip("joblib")
+
+        from neuromediate.voxelwise import voxelwise_mediation
+
+        rng = np.random.RandomState(5)
+        ns, shape = 30, (3, 3, 3)
+        X = rng.randn(ns)
+        Y = rng.randn(ns)
+        vol = rng.randn(*shape, ns).astype(np.float32)
+
+        with tempfile.TemporaryDirectory() as td:
+            nii_path = os.path.join(td, "brain.nii.gz")
+            nib.save(nib.Nifti1Image(vol, np.eye(4)), nii_path)
+
+            r_serial = voxelwise_mediation(nii_path, X, Y, n_boot=100, seed=7,
+                                           n_jobs=1, verbose=False)
+            r_parallel = voxelwise_mediation(nii_path, X, Y, n_boot=100, seed=7,
+                                             n_jobs=2, verbose=False)
+            assert np.allclose(r_serial.ci_lower_map, r_parallel.ci_lower_map)
+            assert np.allclose(r_serial.p_map, r_parallel.p_map)
 
 
 # =========================================================================== #

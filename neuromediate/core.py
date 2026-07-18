@@ -77,6 +77,14 @@ class MediationResult:
     # --- bootstrap -----------------------------------------------------------
     boot_distribution: np.ndarray = field(default_factory=lambda: np.array([]))
     """Full bootstrap distribution of indirect effects."""
+    boot_pval: float = 1.0
+    """Bootstrap-based two-sided p-value for the indirect effect: twice the
+    proportion of the bootstrap distribution on the opposite side of zero
+    from the point estimate. Derived from the same bootstrap distribution
+    as ``indirect_ci`` / ``indirect_ci_percentile`` — unlike ``sobel_pval``,
+    it doesn't rely on the normal-theory Sobel approximation, so it's the
+    p-value used for FDR correction across all three analysis levels
+    (ROI, along-tract, voxelwise)."""
     n_obs: int = 0
     n_boot: int = 0
     ci_level: float = 0.95
@@ -84,6 +92,9 @@ class MediationResult:
     # --- Sobel ---------------------------------------------------------------
     sobel_z: float = 0.0
     sobel_pval: float = 1.0
+    """Normal-theory Sobel test p-value, provided for reference /
+    comparison to other software. Not used for FDR correction — see
+    ``boot_pval``."""
 
     # --- model diagnostics ---------------------------------------------------
     r2_m_model: float = 0.0
@@ -126,7 +137,9 @@ class MediationResult:
             f" {self.indirect_ci_percentile[1]:.4f}]",
             f"    Significant      = {self.significant}",
             f"    Prop. mediated   = {self.proportion_mediated:>9.4f}",
-            f"    Sobel z = {self.sobel_z:.4f}   p = {self.sobel_pval:.4e}",
+            f"    Bootstrap p      = {self.boot_pval:.4e}   (used for FDR)",
+            f"    Sobel z = {self.sobel_z:.4f}   p = {self.sobel_pval:.4e}"
+            "   (reference only)",
             "-" * 65,
             "  Model fit:",
             f"    R²  M-model  = {self.r2_m_model:.4f}",
@@ -369,6 +382,10 @@ def mediation_analysis(
         float(np.percentile(boot, 100 * (1 - alpha / 2))),
     )
     bca_ci = _bca_ci(boot, ab, X, M, Y, covariates, alpha)
+    boot_pval = float(min(
+        1.0,
+        2.0 * np.mean(boot <= 0) if ab >= 0 else 2.0 * np.mean(boot >= 0),
+    ))
 
     return MediationResult(
         a_path=a, a_se=se_a[0], a_pval=p_a[0],
@@ -380,6 +397,7 @@ def mediation_analysis(
         indirect_ci_percentile=pct_ci,
         proportion_mediated=prop,
         boot_distribution=boot,
+        boot_pval=boot_pval,
         n_obs=n, n_boot=n_boot, ci_level=ci_level,
         sobel_z=sob_z, sobel_pval=sob_p,
         r2_m_model=r2_m,

@@ -40,6 +40,8 @@ class TractMediationResult:
     ci_lower: np.ndarray = field(default_factory=lambda: np.array([]))
     ci_upper: np.ndarray = field(default_factory=lambda: np.array([]))
     p_values: np.ndarray = field(default_factory=lambda: np.array([]))
+    """Per-node bootstrap p-value (MediationResult.boot_pval) — the basis
+    for fdr_significant. Not the Sobel p-value; see MediationResult."""
     a_paths: np.ndarray = field(default_factory=lambda: np.array([]))
     b_paths: np.ndarray = field(default_factory=lambda: np.array([]))
     significant_nodes: np.ndarray = field(default_factory=lambda: np.array([]))
@@ -89,8 +91,19 @@ def tract_mediation(
     tract_name : label for reporting.
     n_boot : bootstrap iterations.
     ci_level : CI level.
-    fdr_q : FDR threshold.
-    seed : random seed.
+    fdr_q : FDR threshold, applied to the bootstrap p-value at each node
+        (consistent with roi_mediation and voxelwise_mediation) — not the
+        Sobel p-value.
+    seed : random seed. Note: every node uses the *same* seed, so the
+        bootstrap resampling indices are identical across nodes — this is
+        deliberate, not an oversight. Adjacent tract nodes are typically
+        highly spatially correlated, so preserving one shared resampling
+        scheme across the whole profile (rather than independent resampling
+        per node) keeps that correlation structure intact in the bootstrap,
+        the same convention used by permutation-testing approaches applied
+        across a brain map (e.g. TFCE). If you want independent resampling
+        per node instead, call ``core.mediation_analysis`` per node with a
+        different seed each time.
     verbose : print progress.
 
     Returns
@@ -137,7 +150,7 @@ def tract_mediation(
         ab[node] = res.indirect_effect
         ci_lo[node] = res.indirect_ci[0]
         ci_hi[node] = res.indirect_ci[1]
-        pvals[node] = res.sobel_pval
+        pvals[node] = res.boot_pval
         a_arr[node] = res.a_path
         b_arr[node] = res.b_path
 

@@ -61,7 +61,10 @@ def roi_mediation(
     covariates : column name(s) for confounders.
     n_boot : bootstrap iterations (default 5 000).
     ci_level : confidence level (default 0.95).
-    fdr_correct : apply FDR across mediators (default True).
+    fdr_correct : apply FDR across mediators (default True). Uses the
+        bootstrap-based p-value (``MediationResult.boot_pval``), consistent
+        with ``voxelwise_mediation`` and ``tract_mediation`` — not the
+        Sobel test, which is provided on each result for reference only.
     seed : random seed.
 
     Returns
@@ -103,7 +106,7 @@ def roi_mediation(
             seed=seed,
         )
         results[med] = res
-        pvals.append(res.sobel_pval)
+        pvals.append(res.boot_pval)
 
     # ----- FDR ----------------------------------------------------------------
     if fdr_correct and len(mediators) > 1:
@@ -164,6 +167,7 @@ def results_to_dataframe(results: Dict[str, MediationResult]) -> pd.DataFrame:
             indirect_ci_hi=r.indirect_ci[1],
             significant=r.significant,
             proportion_mediated=r.proportion_mediated,
+            boot_pval=r.boot_pval,
             sobel_z=r.sobel_z, sobel_pval=r.sobel_pval,
             r2_m_model=r.r2_m_model,
             r2_y_full=r.r2_y_full,
